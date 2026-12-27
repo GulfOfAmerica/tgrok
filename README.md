@@ -32,7 +32,7 @@
 
 2. Install dependencies:
    ```bash
-   go mod tidy
+   go mod download
    ```
 
 3. Build the binary:
@@ -65,9 +65,12 @@ Enter prompts at the `You>` prompt, and press `Ctrl+C` or type `exit` to quit.
 
 ### Flags
 - `-h, --help`: Show help message
-- `-v, --version`: Show version (1.0.0)
+- `-v, --version`: Show version (1.1.0)
 - `-q, --quiet`: Disable loading animation
-- `-key string`: Grok 3 API key (or set `AI_API_KEY`)
+- `-key string`: Grok API key (or set `AI_API_KEY` or `XAI_API_KEY`)
+- `-model string`: Model name (default: `grok-3`, or set `AI_MODEL`)
+- `-url string`: Inference endpoint (or set `AI_API_URL`)
+- `-timeout duration`: Request timeout (default: `60s`)
 - `-provider string`: AI provider (default: grok, or set `AI_PROVIDER`)
 
 ### Example with Quiet Mode
@@ -84,9 +87,19 @@ export AI_PROVIDER="grok"
 
 ## API Configuration
 
-The tool uses a placeholder API endpoint (`https://api.x.ai/v1/grok`). To use `tgrok`, obtain an API key and endpoint from [xAI API](https://x.ai/api). Update the `Url` field in `main.go` or pass the correct endpoint via a configuration if needed.
+By default, `tgrok` calls the xAI chat completions endpoint (`https://api.x.ai/v1/chat/completions`) with a chat `messages` payload and reads the answer from `choices[0].message.content`. A legacy JSON body with a top-level `response` field is still accepted.
 
-**Note**: The response parsing in `helper.go` assumes a JSON response with a `response` field. Adjust the parsing logic based on the actual API specification.
+Override the endpoint with `-url` or `AI_API_URL`, and the model with `-model` or `AI_MODEL` (default `grok-3`). The API key can be passed with `-key` or set in `AI_API_KEY` or `XAI_API_KEY`.
+
+Failed requests exit with a non-zero status and print the HTTP status plus the API error message when one is present.
+
+## Development
+
+```bash
+go test ./...
+go vet ./...
+gofmt -l .
+```
 
 ## Contributing
 
@@ -97,11 +110,11 @@ Contributions are welcome! To contribute:
 4. Push to the branch (`git push origin feature/your-feature`).
 5. Open a pull request.
 
-Please follow the [Code of Conduct](CODE_OF_CONDUCT.md) and ensure your code adheres to the project's style guidelines.
+Please ensure your changes keep `go test ./...`, `go vet ./...`, and `gofmt` clean.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](LICENSE.txt).
 
 ## Contact
 
