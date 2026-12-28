@@ -67,7 +67,7 @@ Enter prompts at the `You>` prompt, and press `Ctrl+C` or type `exit` to quit.
 
 ### Flags
 - `-h, --help`: Show help message
-- `-v, --version`: Show version (1.3.0)
+- `-v, --version`: Show version (1.4.0)
 - `-q, --quiet`: Disable loading animation
 - `-key string`: Grok API key (or set `AI_API_KEY` or `XAI_API_KEY`)
 - `-model string`: Model name (default: `grok-3`, or set `AI_MODEL`)
