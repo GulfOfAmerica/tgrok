@@ -287,3 +287,71 @@ func TestInteractiveExit(t *testing.T) {
 		t.Fatalf("stdout %q", stdout.String())
 	}
 }
+
+func TestGetResponseRejectsInvalidEndpointAndKey(t *testing.T) {
+	if _, err := GetResponse("hi", Params{ApiKey: "k", Url: "file:///etc/passwd"}, true); err == nil {
+		t.Fatal("expected error for file:// scheme")
+	}
+	if _, err := GetResponse("hi", Params{ApiKey: "k", Url: "http://"}, true); err == nil {
+		t.Fatal("expected error for missing host")
+	}
+	if _, err := GetResponse("hi", Params{ApiKey: "bad\r\nkey", Url: "https://api.x.ai/v1/chat/completions"}, true); err == nil {
+		t.Fatal("expected error for newline in API key")
+	}
+}
+
+func TestGetResponseIncludesSystemPrompt(t *testing.T) {
+	var received chatRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+
+	got, err := GetResponse("user msg", Params{
+		ApiKey:       "test-key",
+		Url:          srv.URL,
+		SystemPrompt: "be concise",
+		Client:       srv.Client(),
+	}, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "ok" {
+		t.Fatalf("got %q, want %q", got, "ok")
+	}
+	if len(received.Messages) != 2 || received.Messages[0].Role != "system" || received.Messages[0].Content != "be concise" {
+		t.Fatalf("unexpected messages: %+v", received.Messages)
+	}
+}
+
+func TestParseModelRefusal(t *testing.T) {
+	_, err := parseInferenceResponse([]byte(`{"choices":[{"message":{"content":null,"refusal":"policy"}}]}`))
+	if err == nil || !strings.Contains(err.Error(), "policy") {
+		t.Fatalf("expected refusal error, got %v", err)
+	}
+}
+
+func TestRunSupportsLongQuietFlagAndRejectsInvalidTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"quiet-ok"}}]}`))
+	}))
+	defer srv.Close()
+
+	var out, errBuf bytes.Buffer
+	code := run([]string{"--quiet", "-key", "k", "-url", srv.URL, "hello"}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 || strings.TrimSpace(out.String()) != "quiet-ok" {
+		t.Fatalf("code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"-timeout", "0s", "-key", "k", "hello"}, strings.NewReader(""), &out, &errBuf)
+	if code != 2 {
+		t.Fatalf("expected exit code 2 for zero timeout, got %d", code)
+	}
+}

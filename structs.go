@@ -15,10 +15,11 @@ const (
 
 // Params holds API request parameters.
 type Params struct {
-	ApiKey   string
-	Provider string
-	Url      string
-	Model    string
-	Timeout  time.Duration
-	Client   *http.Client
+	ApiKey       string
+	Provider     string
+	Url          string
+	Model        string
+	SystemPrompt string
+	Timeout      time.Duration
+	Client       *http.Client
 }

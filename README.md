@@ -1,3 +1,5 @@
+[![CI](https://github.com/GulfOfAmerica/tgrok/actions/workflows/ci.yml/badge.svg)](https://github.com/GulfOfAmerica/tgrok/actions/workflows/ci.yml)
+
 # tgrok
 
 ![Go](https://img.shields.io/badge/Go-1.21-blue)
@@ -26,7 +28,7 @@
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/MITRE-Cyber-Security-CVE-Database/tgrok.git
+   git clone https://github.com/GulfOfAmerica/tgrok.git
    cd tgrok
    ```
 
@@ -96,7 +98,7 @@ Failed requests exit with a non-zero status and print the HTTP status plus the A
 ## Development
 
 ```bash
-go test ./...
+go test -race -cover ./...
 go vet ./...
 gofmt -l .
 ```
@@ -118,7 +120,7 @@ This project is licensed under the [MIT License](LICENSE.txt).
 
 ## Contact
 
-For issues or questions, open an issue on the [GitHub repository](https://github.com/MITRE-Cyber-Security-CVE-Database/tgrok) or contact the MITRE-Cyber-Security-CVE-Database team.
+For issues or questions, open an issue on the [GitHub repository](https://github.com/GulfOfAmerica/tgrok) or contact the MITRE-Cyber-Security-CVE-Database team.
 
 ## Acknowledgments
 

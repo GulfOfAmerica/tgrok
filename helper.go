@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -24,8 +25,12 @@ type chatRequest struct {
 
 // GetResponse sends input to the configured inference endpoint and returns the model text.
 func GetResponse(input string, params Params, isQuiet bool) (string, error) {
-	if strings.TrimSpace(params.ApiKey) == "" {
+	apiKey := strings.TrimSpace(params.ApiKey)
+	if apiKey == "" {
 		return "", fmt.Errorf("missing API key: pass -key or set AI_API_KEY or XAI_API_KEY")
+	}
+	if strings.ContainsAny(apiKey, "\r\n") {
+		return "", fmt.Errorf("invalid API key: contains newline characters")
 	}
 	if strings.TrimSpace(input) == "" {
 		return "", fmt.Errorf("prompt is empty")
@@ -42,17 +47,24 @@ func GetResponse(input string, params Params, isQuiet bool) (string, error) {
 	if endpoint == "" {
 		endpoint = defaultEndpoint
 	}
+	if err := validateEndpointURL(endpoint); err != nil {
+		return "", err
+	}
 	model := strings.TrimSpace(params.Model)
 	if model == "" {
 		model = defaultModel
 	}
 
+	messages := make([]chatMessage, 0, 2)
+	if sp := strings.TrimSpace(params.SystemPrompt); sp != "" {
+		messages = append(messages, chatMessage{Role: "system", Content: sp})
+	}
+	messages = append(messages, chatMessage{Role: "user", Content: input})
+
 	payloadBytes, err := json.Marshal(chatRequest{
-		Model: model,
-		Messages: []chatMessage{
-			{Role: "user", Content: input},
-		},
-		Stream: false,
+		Model:    model,
+		Messages: messages,
+		Stream:   false,
 	})
 	if err != nil {
 		return "", fmt.Errorf("error marshaling payload: %w", err)
@@ -70,7 +82,7 @@ func GetResponse(input string, params Params, isQuiet bool) (string, error) {
 		return "", fmt.Errorf("error creating request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+params.ApiKey)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 
 	stop := startSpinner(isQuiet)
 	client := params.Client
@@ -237,4 +249,18 @@ func startSpinner(quiet bool) func() {
 		<-finished
 		fmt.Fprintln(stderrWriter)
 	}
+}
+
+func validateEndpointURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid endpoint URL: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("invalid endpoint URL scheme %q (must be http or https)", parsed.Scheme)
+	}
+	if strings.TrimSpace(parsed.Host) == "" {
+		return fmt.Errorf("invalid endpoint URL: missing host")
+	}
+	return nil
 }

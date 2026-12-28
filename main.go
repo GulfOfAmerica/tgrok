@@ -33,10 +33,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	apiKey := fs.String("key", firstEnv("AI_API_KEY", "XAI_API_KEY"), "API key for Grok (or set AI_API_KEY / XAI_API_KEY)")
 	model := fs.String("model", firstEnv("AI_MODEL"), "Model name (default: grok-3, or set AI_MODEL)")
 	endpoint := fs.String("url", firstEnv("AI_API_URL"), "Inference endpoint (default: https://api.x.ai/v1/chat/completions, or set AI_API_URL)")
+	systemPrompt := fs.String("system", firstEnv("AI_SYSTEM_PROMPT"), "Optional system prompt (or set AI_SYSTEM_PROMPT)")
 	timeout := fs.Duration("timeout", defaultTimeout, "Request timeout")
 	isQuiet := fs.Bool("q", false, "Quiet mode (no loading animation)")
 	isVersion := fs.Bool("v", false, "Show version")
 	isHelp := fs.Bool("h", false, "Show help")
+	fs.BoolVar(isQuiet, "quiet", false, "Quiet mode (no loading animation)")
 	fs.BoolVar(isHelp, "help", false, "Show help")
 	fs.BoolVar(isVersion, "version", false, "Show version")
 
@@ -66,11 +68,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	params := Params{
-		ApiKey:   strings.TrimSpace(*apiKey),
-		Provider: *provider,
-		Url:      strings.TrimSpace(*endpoint),
-		Model:    strings.TrimSpace(*model),
-		Timeout:  *timeout,
+		ApiKey:       strings.TrimSpace(*apiKey),
+		Provider:     *provider,
+		Url:          strings.TrimSpace(*endpoint),
+		Model:        strings.TrimSpace(*model),
+		SystemPrompt: strings.TrimSpace(*systemPrompt),
+		Timeout:      *timeout,
 	}
 	if params.Url == "" {
 		params.Url = defaultEndpoint
@@ -121,12 +124,20 @@ func emitResponse(stdout, stderr io.Writer, input string, params Params, quiet b
 
 func interactive(stdin io.Reader, stdout, stderr io.Writer, params Params, quiet bool) int {
 	terminate := make(chan os.Signal, 1)
+	done := make(chan struct{})
 	signal.Notify(terminate, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(terminate)
+	defer func() {
+		signal.Stop(terminate)
+		close(done)
+	}()
 	go func() {
-		<-terminate
-		fmt.Fprintln(stdout)
-		os.Exit(0)
+		select {
+		case <-terminate:
+			fmt.Fprintln(stdout)
+			os.Exit(0)
+		case <-done:
+			return
+		}
 	}()
 
 	bold.Fprint(stdout, "Interactive mode started. Press Ctrl+C or type exit to quit.\n\n")
@@ -206,6 +217,7 @@ func showHelp(w io.Writer) {
 	fmt.Fprintln(w, "  -provider string    AI provider (default: grok, or set AI_PROVIDER)")
 	fmt.Fprintln(w, "  -model string       Model name (default: grok-3, or set AI_MODEL)")
 	fmt.Fprintln(w, "  -url string         Inference endpoint (or set AI_API_URL)")
+	fmt.Fprintln(w, "  -system string      Optional system prompt (or set AI_SYSTEM_PROMPT)")
 	fmt.Fprintln(w, "  -timeout duration   Request timeout (default: 60s)")
 	fmt.Fprintln(w, "\nExamples:")
 	fmt.Fprintln(w, `  tgrok "What is the capital of France?"`)
