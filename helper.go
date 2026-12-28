@@ -23,8 +23,30 @@ type chatRequest struct {
 	Stream   bool          `json:"stream"`
 }
 
-// GetResponse sends input to the configured inference endpoint and returns the model text.
+// trimHistory keeps at most maxTurns user/assistant pairs (2*maxTurns messages).
+// A maxTurns of 0 discards all history.
+func trimHistory(history []chatMessage, maxTurns int) []chatMessage {
+	if maxTurns <= 0 || len(history) == 0 {
+		return nil
+	}
+	maxMessages := maxTurns * 2
+	if len(history) <= maxMessages {
+		out := make([]chatMessage, len(history))
+		copy(out, history)
+		return out
+	}
+	out := make([]chatMessage, maxMessages)
+	copy(out, history[len(history)-maxMessages:])
+	return out
+}
+
+// GetResponse sends a single-turn input to the configured inference endpoint and returns the model text.
 func GetResponse(input string, params Params, isQuiet bool) (string, error) {
+	return GetResponseWithHistory(input, nil, params, isQuiet)
+}
+
+// GetResponseWithHistory sends input along with prior conversation turns to the configured inference endpoint.
+func GetResponseWithHistory(input string, history []chatMessage, params Params, isQuiet bool) (string, error) {
 	apiKey := strings.TrimSpace(params.ApiKey)
 	if apiKey == "" {
 		return "", fmt.Errorf("missing API key: pass -key or set AI_API_KEY or XAI_API_KEY")
@@ -55,10 +77,11 @@ func GetResponse(input string, params Params, isQuiet bool) (string, error) {
 		model = defaultModel
 	}
 
-	messages := make([]chatMessage, 0, 2)
+	messages := make([]chatMessage, 0, len(history)+2)
 	if sp := strings.TrimSpace(params.SystemPrompt); sp != "" {
 		messages = append(messages, chatMessage{Role: "system", Content: sp})
 	}
+	messages = append(messages, history...)
 	messages = append(messages, chatMessage{Role: "user", Content: input})
 
 	payloadBytes, err := json.Marshal(chatRequest{

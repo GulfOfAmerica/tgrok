@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -13,7 +14,7 @@ import (
 	"github.com/fatih/color"
 )
 
-const version = "1.1.0"
+const version = "1.2.0"
 
 var bold = color.New(color.Bold)
 var blue = color.New(color.FgBlue)
@@ -35,6 +36,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	endpoint := fs.String("url", firstEnv("AI_API_URL"), "Inference endpoint (default: https://api.x.ai/v1/chat/completions, or set AI_API_URL)")
 	systemPrompt := fs.String("system", firstEnv("AI_SYSTEM_PROMPT"), "Optional system prompt (or set AI_SYSTEM_PROMPT)")
 	timeout := fs.Duration("timeout", defaultTimeout, "Request timeout")
+	maxHistory := fs.Int("max-history", defaultMaxHistory, "Maximum conversation turns to retain in interactive mode (0 disables history)")
+	jsonOut := fs.Bool("json", false, "Emit structured JSON output (model, response, turns)")
 	isQuiet := fs.Bool("q", false, "Quiet mode (no loading animation)")
 	isVersion := fs.Bool("v", false, "Show version")
 	isHelp := fs.Bool("h", false, "Show help")
@@ -66,6 +69,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		PrintErrorTo(stderr, "timeout must be greater than zero")
 		return 2
 	}
+	if *maxHistory < 0 {
+		PrintErrorTo(stderr, "max-history must be zero or greater")
+		return 2
+	}
 
 	params := Params{
 		ApiKey:       strings.TrimSpace(*apiKey),
@@ -74,6 +81,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Model:        strings.TrimSpace(*model),
 		SystemPrompt: strings.TrimSpace(*systemPrompt),
 		Timeout:      *timeout,
+		MaxHistory:   *maxHistory,
+		JSONOutput:   *jsonOut,
 	}
 	if params.Url == "" {
 		params.Url = defaultEndpoint
@@ -100,26 +109,107 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if pipedInput != "" {
 			input += "\n\nContext:\n" + pipedInput
 		}
-		return emitResponse(stdout, stderr, input, params, *isQuiet)
+		_, code := emitResponse(stdout, stderr, input, nil, 1, params, *isQuiet)
+		return code
 	case piped:
 		if pipedInput == "" {
 			PrintErrorTo(stderr, "You need to provide some text")
 			return 1
 		}
-		return emitResponse(stdout, stderr, pipedInput, params, *isQuiet)
+		_, code := emitResponse(stdout, stderr, pipedInput, nil, 1, params, *isQuiet)
+		return code
 	default:
 		return interactive(stdin, stdout, stderr, params, *isQuiet)
 	}
 }
 
-func emitResponse(stdout, stderr io.Writer, input string, params Params, quiet bool) int {
-	text, err := GetResponse(input, params, quiet)
+func writeFormattedResponse(stdout io.Writer, model, text string, turns int, asJSON bool) error {
+	if asJSON {
+		payload := jsonOutputPayload{
+			Model:    model,
+			Response: text,
+			Turns:    turns,
+		}
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(stdout, string(data))
+		return err
+	}
+	_, err := fmt.Fprintln(stdout, text)
+	return err
+}
+
+func emitResponse(stdout, stderr io.Writer, input string, history []chatMessage, turns int, params Params, quiet bool) (string, int) {
+	text, err := GetResponseWithHistory(input, history, params, quiet)
 	if err != nil {
 		PrintErrorTo(stderr, err.Error())
-		return 1
+		return "", 1
 	}
-	fmt.Fprintln(stdout, text)
-	return 0
+	if err := writeFormattedResponse(stdout, params.Model, text, turns, params.JSONOutput); err != nil {
+		PrintErrorTo(stderr, fmt.Sprintf("Error formatting output: %v", err))
+		return "", 1
+	}
+	return text, 0
+}
+
+func showInteractiveHelp(w io.Writer) {
+	fmt.Fprintln(w, "Interactive slash commands:")
+	fmt.Fprintln(w, "  /help               Show interactive commands")
+	fmt.Fprintln(w, "  /clear              Clear conversation history")
+	fmt.Fprintln(w, "  /history            Show current conversation turn count")
+	fmt.Fprintln(w, "  /model [name]       Show or change the active model")
+	fmt.Fprintln(w, "  /system [prompt]    Show or update the system prompt (/system clear to unset)")
+	fmt.Fprintln(w, "  exit | quit         Exit interactive mode")
+}
+
+// handleSlashCommand processes interactive slash commands. It returns true if input was handled.
+func handleSlashCommand(input string, stdout, stderr io.Writer, params *Params, history *[]chatMessage) bool {
+	if !strings.HasPrefix(input, "/") {
+		return false
+	}
+	parts := strings.SplitN(strings.TrimSpace(input), " ", 2)
+	cmd := strings.ToLower(parts[0])
+	arg := ""
+	if len(parts) > 1 {
+		arg = strings.TrimSpace(parts[1])
+	}
+
+	switch cmd {
+	case "/help":
+		showInteractiveHelp(stdout)
+	case "/clear":
+		*history = nil
+		fmt.Fprintln(stdout, "Conversation history cleared.")
+	case "/history":
+		turns := len(*history) / 2
+		fmt.Fprintf(stdout, "Conversation history: %d turn(s) (max: %d)\n", turns, params.MaxHistory)
+	case "/model":
+		if arg == "" {
+			fmt.Fprintf(stdout, "Current model: %s\n", params.Model)
+		} else {
+			params.Model = arg
+			fmt.Fprintf(stdout, "Model set to: %s\n", params.Model)
+		}
+	case "/system":
+		if arg == "" {
+			if params.SystemPrompt == "" {
+				fmt.Fprintln(stdout, "System prompt is not set.")
+			} else {
+				fmt.Fprintf(stdout, "Current system prompt: %s\n", params.SystemPrompt)
+			}
+		} else if strings.EqualFold(arg, "clear") {
+			params.SystemPrompt = ""
+			fmt.Fprintln(stdout, "System prompt cleared.")
+		} else {
+			params.SystemPrompt = arg
+			fmt.Fprintf(stdout, "System prompt updated.\n")
+		}
+	default:
+		PrintErrorTo(stderr, fmt.Sprintf("unknown command %q (type /help for available commands)", cmd))
+	}
+	return true
 }
 
 func interactive(stdin io.Reader, stdout, stderr io.Writer, params Params, quiet bool) int {
@@ -140,25 +230,44 @@ func interactive(stdin io.Reader, stdout, stderr io.Writer, params Params, quiet
 		}
 	}()
 
-	bold.Fprint(stdout, "Interactive mode started. Press Ctrl+C or type exit to quit.\n\n")
+	if !params.JSONOutput {
+		bold.Fprint(stdout, "Interactive mode started. Type /help for commands, or Ctrl+C / exit to quit.\n\n")
+	}
+	var history []chatMessage
 	scanner := bufio.NewScanner(stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for {
-		blue.Fprint(stdout, "You> ")
+		if !params.JSONOutput {
+			blue.Fprint(stdout, "You> ")
+		}
 		if !scanner.Scan() {
 			break
 		}
 		input := strings.TrimSpace(scanner.Text())
 		if input == "exit" || input == "quit" {
-			bold.Fprintln(stdout, "Exiting...")
+			if !params.JSONOutput {
+				bold.Fprintln(stdout, "Exiting...")
+			}
 			return 0
 		}
 		if input == "" {
 			continue
 		}
-		if code := emitResponse(stdout, stderr, input, params, quiet); code != 0 {
-			// Keep the session open after a failed request.
+		if handleSlashCommand(input, stdout, stderr, &params, &history) {
 			continue
+		}
+		turnCount := len(history)/2 + 1
+		reply, code := emitResponse(stdout, stderr, input, history, turnCount, params, quiet)
+		if code != 0 {
+			// Keep the session open after a failed request without polluting history.
+			continue
+		}
+		if params.MaxHistory > 0 {
+			history = append(history,
+				chatMessage{Role: "user", Content: input},
+				chatMessage{Role: "assistant", Content: reply},
+			)
+			history = trimHistory(history, params.MaxHistory)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -210,18 +319,23 @@ func showHelp(w io.Writer) {
 	fmt.Fprintln(w, "\nUsage:")
 	fmt.Fprintln(w, "  tgrok [flags] [prompt]")
 	fmt.Fprintln(w, "\nFlags:")
-	fmt.Fprintln(w, "  -h, --help          Show this help message")
-	fmt.Fprintln(w, "  -v, --version       Show version")
-	fmt.Fprintln(w, "  -q, --quiet         Quiet mode (no loading animation)")
-	fmt.Fprintln(w, "  -key string         API key for Grok (or set AI_API_KEY / XAI_API_KEY)")
-	fmt.Fprintln(w, "  -provider string    AI provider (default: grok, or set AI_PROVIDER)")
-	fmt.Fprintln(w, "  -model string       Model name (default: grok-3, or set AI_MODEL)")
-	fmt.Fprintln(w, "  -url string         Inference endpoint (or set AI_API_URL)")
-	fmt.Fprintln(w, "  -system string      Optional system prompt (or set AI_SYSTEM_PROMPT)")
-	fmt.Fprintln(w, "  -timeout duration   Request timeout (default: 60s)")
+	fmt.Fprintln(w, "  -h, --help            Show this help message")
+	fmt.Fprintln(w, "  -v, --version         Show version")
+	fmt.Fprintln(w, "  -q, --quiet           Quiet mode (no loading animation)")
+	fmt.Fprintln(w, "  -json                 Emit structured JSON output (model, response, turns)")
+	fmt.Fprintln(w, "  -max-history int      Max conversation turns in interactive mode (default: 20, 0 disables)")
+	fmt.Fprintln(w, "  -key string           API key for Grok (or set AI_API_KEY / XAI_API_KEY)")
+	fmt.Fprintln(w, "  -provider string      AI provider (default: grok, or set AI_PROVIDER)")
+	fmt.Fprintln(w, "  -model string         Model name (default: grok-3, or set AI_MODEL)")
+	fmt.Fprintln(w, "  -url string           Inference endpoint (or set AI_API_URL)")
+	fmt.Fprintln(w, "  -system string        Optional system prompt (or set AI_SYSTEM_PROMPT)")
+	fmt.Fprintln(w, "  -timeout duration     Request timeout (default: 60s)")
+	fmt.Fprintln(w, "\nInteractive Commands:")
+	fmt.Fprintln(w, "  /help, /clear, /history, /model <name>, /system <prompt>, exit")
 	fmt.Fprintln(w, "\nExamples:")
 	fmt.Fprintln(w, `  tgrok "What is the capital of France?"`)
+	fmt.Fprintln(w, `  tgrok -q -json "Summarize CVE-2024-3094"`)
 	fmt.Fprintln(w, `  echo "Explain gravity" | tgrok`)
-	fmt.Fprintln(w, `  tgrok -q "Define AI"`)
+	fmt.Fprintln(w, `  tgrok -max-history 10`)
 	fmt.Fprintln(w, "\nFor API access, visit https://x.ai/api")
 }

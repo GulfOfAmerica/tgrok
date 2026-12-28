@@ -95,6 +95,28 @@ Override the endpoint with `-url` or `AI_API_URL`, and the model with `-model` o
 
 Failed requests exit with a non-zero status and print the HTTP status plus the API error message when one is present.
 
+## Interactive Mode & Slash Commands
+
+When invoked without a prompt or piped stdin, `tgrok` starts a multi-turn interactive session that remembers previous turns (capped by `-max-history`, default `20`).
+
+Available slash commands inside interactive mode:
+
+- `/help` — Show available interactive commands
+- `/clear` — Reset conversation history
+- `/history` — Show the current turn count and history limit
+- `/model <name>` — Switch the active model mid-session (or show current model)
+- `/system <prompt>` — Set or update the system prompt (`/system clear` to unset)
+- `exit` / `quit` — Exit interactive mode
+
+## JSON Output Mode
+
+Pass `-json` for structured output suitable for scripting and pipelines:
+
+```bash
+tgrok -q -json "What is 2+2?"
+# {"model":"grok-3","response":"4","turns":1}
+```
+
 ## Development
 
 ```bash
