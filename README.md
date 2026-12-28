@@ -67,12 +67,14 @@ Enter prompts at the `You>` prompt, and press `Ctrl+C` or type `exit` to quit.
 
 ### Flags
 - `-h, --help`: Show help message
-- `-v, --version`: Show version (1.1.0)
+- `-v, --version`: Show version (1.3.0)
 - `-q, --quiet`: Disable loading animation
 - `-key string`: Grok API key (or set `AI_API_KEY` or `XAI_API_KEY`)
 - `-model string`: Model name (default: `grok-3`, or set `AI_MODEL`)
 - `-url string`: Inference endpoint (or set `AI_API_URL`)
 - `-timeout duration`: Request timeout (default: `60s`)
+- `-retries int`: Retry transient failures (HTTP 429, 500, 502, 503, 504, or network errors) up to N times with exponential backoff, honoring `Retry-After` (default: `0`)
+- `-config path`: JSON config file (default: `$TGROK_CONFIG`, else `$XDG_CONFIG_HOME/tgrok/config.json`, else `~/.config/tgrok/config.json`)
 - `-provider string`: AI provider (default: grok, or set `AI_PROVIDER`)
 
 ### Example with Quiet Mode
@@ -106,7 +108,29 @@ Available slash commands inside interactive mode:
 - `/history` — Show the current turn count and history limit
 - `/model <name>` — Switch the active model mid-session (or show current model)
 - `/system <prompt>` — Set or update the system prompt (`/system clear` to unset)
+- `/save <file>` — Save the conversation to a file (`.json` writes structured JSON, any other extension writes Markdown; file mode `0600`)
 - `exit` / `quit` — Exit interactive mode
+
+## Configuration File
+
+`tgrok` reads an optional JSON config file. Settings precedence is: explicit flag, then environment variable, then config file, then built-in default. API keys are never read from the config file; use `-key`, `AI_API_KEY`, or `XAI_API_KEY`.
+
+```json
+{
+  "model": "grok-3",
+  "system_prompt": "Answer concisely.",
+  "timeout": "45s",
+  "max_history": 10,
+  "retries": 2
+}
+```
+
+Unknown keys, invalid values, or a missing file given explicitly with `-config` are reported as errors (exit code 2). A missing default config file is ignored.
+
+```bash
+tgrok -retries 3 "Summarize this log"
+tgrok -config ./tgrok.json "Hello"
+```
 
 ## JSON Output Mode
 

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -112,7 +114,40 @@ func GetResponseWithHistory(input string, history []chatMessage, params Params, 
 	if client == nil {
 		client = &http.Client{Timeout: timeout}
 	}
-	resp, err := client.Do(req)
+	retries := params.Retries
+	if retries < 0 {
+		retries = 0
+	}
+	var resp *http.Response
+	for attempt := 0; ; attempt++ {
+		attemptReq := req
+		if attempt > 0 {
+			attemptReq = req.Clone(ctx)
+			attemptReq.Body = io.NopCloser(bytes.NewReader(payloadBytes))
+		}
+		resp, err = client.Do(attemptReq)
+		retryable := false
+		if err != nil {
+			retryable = ctx.Err() == nil && !isTimeoutError(err)
+		} else if isRetryableStatus(resp.StatusCode) {
+			retryable = true
+		}
+		if !retryable || attempt >= retries {
+			break
+		}
+		delay := retryDelay(attempt, resp)
+		if resp != nil {
+			io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			resp.Body.Close()
+			resp = nil
+		}
+		select {
+		case <-ctx.Done():
+			stop()
+			return "", fmt.Errorf("error sending request: %w", ctx.Err())
+		case <-time.After(delay):
+		}
+	}
 	stop()
 	if err != nil {
 		return "", fmt.Errorf("error sending request: %w", err)
@@ -286,4 +321,43 @@ func validateEndpointURL(raw string) error {
 		return fmt.Errorf("invalid endpoint URL: missing host")
 	}
 	return nil
+}
+
+// isRetryableStatus reports whether an HTTP status is transient.
+func isRetryableStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+func isTimeoutError(err error) bool {
+	var ne interface{ Timeout() bool }
+	if errors.As(err, &ne) {
+		return ne.Timeout()
+	}
+	return false
+}
+
+// retryDelay returns exponential backoff (250ms, 500ms, 1s, ... capped at 5s),
+// honoring a Retry-After header in seconds when present and at most 30s.
+func retryDelay(attempt int, resp *http.Response) time.Duration {
+	if resp != nil {
+		if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+			if secs, err := strconv.Atoi(ra); err == nil && secs >= 0 {
+				d := time.Duration(secs) * time.Second
+				if d > 30*time.Second {
+					d = 30 * time.Second
+				}
+				return d
+			}
+		}
+	}
+	d := 250 * time.Millisecond << attempt
+	if d > 5*time.Second {
+		d = 5 * time.Second
+	}
+	return d
 }

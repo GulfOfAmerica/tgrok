@@ -10,11 +10,12 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/fatih/color"
 )
 
-const version = "1.2.0"
+const version = "1.3.0"
 
 var bold = color.New(color.Bold)
 var blue = color.New(color.FgBlue)
@@ -37,6 +38,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	systemPrompt := fs.String("system", firstEnv("AI_SYSTEM_PROMPT"), "Optional system prompt (or set AI_SYSTEM_PROMPT)")
 	timeout := fs.Duration("timeout", defaultTimeout, "Request timeout")
 	maxHistory := fs.Int("max-history", defaultMaxHistory, "Maximum conversation turns to retain in interactive mode (0 disables history)")
+	retries := fs.Int("retries", 0, "Retry transient failures (HTTP 429/5xx, network errors) up to this many times")
+	configPath := fs.String("config", "", "JSON config file (default: $TGROK_CONFIG or ~/.config/tgrok/config.json)")
 	jsonOut := fs.Bool("json", false, "Emit structured JSON output (model, response, turns)")
 	isQuiet := fs.Bool("q", false, "Quiet mode (no loading animation)")
 	isVersion := fs.Bool("v", false, "Show version")
@@ -62,8 +65,53 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	setFlags := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+
+	cfgPath := strings.TrimSpace(*configPath)
+	explicitCfg := cfgPath != ""
+	if !explicitCfg {
+		cfgPath = defaultConfigPath()
+	}
+	cfg, err := loadConfig(cfgPath, explicitCfg)
+	if err != nil {
+		PrintErrorTo(stderr, err.Error())
+		return 2
+	}
+	// Precedence: explicit flag > environment variable > config file > built-in default.
+	if !setFlags["provider"] && firstEnv("AI_PROVIDER") == "" && cfg.Provider != "" {
+		*provider = cfg.Provider
+	}
+	if !setFlags["model"] && firstEnv("AI_MODEL") == "" && cfg.Model != "" {
+		*model = cfg.Model
+	}
+	if !setFlags["url"] && firstEnv("AI_API_URL") == "" && cfg.URL != "" {
+		*endpoint = cfg.URL
+	}
+	if !setFlags["system"] && firstEnv("AI_SYSTEM_PROMPT") == "" && cfg.SystemPrompt != "" {
+		*systemPrompt = cfg.SystemPrompt
+	}
+	if !setFlags["timeout"] && cfg.Timeout != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(cfg.Timeout))
+		if err != nil {
+			PrintErrorTo(stderr, fmt.Sprintf("invalid config timeout %q: %v", cfg.Timeout, err))
+			return 2
+		}
+		*timeout = d
+	}
+	if !setFlags["max-history"] && cfg.MaxHistory != nil {
+		*maxHistory = *cfg.MaxHistory
+	}
+	if !setFlags["retries"] && cfg.Retries != nil {
+		*retries = *cfg.Retries
+	}
+
 	if *provider == "" {
 		*provider = defaultProvider
+	}
+	if *retries < 0 {
+		PrintErrorTo(stderr, "retries must be zero or greater")
+		return 2
 	}
 	if *timeout <= 0 {
 		PrintErrorTo(stderr, "timeout must be greater than zero")
@@ -82,6 +130,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		SystemPrompt: strings.TrimSpace(*systemPrompt),
 		Timeout:      *timeout,
 		MaxHistory:   *maxHistory,
+		Retries:      *retries,
 		JSONOutput:   *jsonOut,
 	}
 	if params.Url == "" {
@@ -161,6 +210,7 @@ func showInteractiveHelp(w io.Writer) {
 	fmt.Fprintln(w, "  /history            Show current conversation turn count")
 	fmt.Fprintln(w, "  /model [name]       Show or change the active model")
 	fmt.Fprintln(w, "  /system [prompt]    Show or update the system prompt (/system clear to unset)")
+	fmt.Fprintln(w, "  /save <file>        Save the conversation to a .json or .md file")
 	fmt.Fprintln(w, "  exit | quit         Exit interactive mode")
 }
 
@@ -205,6 +255,12 @@ func handleSlashCommand(input string, stdout, stderr io.Writer, params *Params, 
 		} else {
 			params.SystemPrompt = arg
 			fmt.Fprintf(stdout, "System prompt updated.\n")
+		}
+	case "/save":
+		if err := saveConversation(arg, params.Model, *history); err != nil {
+			PrintErrorTo(stderr, err.Error())
+		} else {
+			fmt.Fprintf(stdout, "Conversation saved to %s\n", arg)
 		}
 	default:
 		PrintErrorTo(stderr, fmt.Sprintf("unknown command %q (type /help for available commands)", cmd))
@@ -330,6 +386,8 @@ func showHelp(w io.Writer) {
 	fmt.Fprintln(w, "  -url string           Inference endpoint (or set AI_API_URL)")
 	fmt.Fprintln(w, "  -system string        Optional system prompt (or set AI_SYSTEM_PROMPT)")
 	fmt.Fprintln(w, "  -timeout duration     Request timeout (default: 60s)")
+	fmt.Fprintln(w, "  -retries int          Retry transient failures (429/5xx/network) up to N times (default: 0)")
+	fmt.Fprintln(w, "  -config path          JSON config file (default: $TGROK_CONFIG or ~/.config/tgrok/config.json)")
 	fmt.Fprintln(w, "\nInteractive Commands:")
 	fmt.Fprintln(w, "  /help, /clear, /history, /model <name>, /system <prompt>, exit")
 	fmt.Fprintln(w, "\nExamples:")

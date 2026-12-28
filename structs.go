@@ -23,6 +23,7 @@ type Params struct {
 	SystemPrompt string
 	Timeout      time.Duration
 	MaxHistory   int
+	Retries      int
 	JSONOutput   bool
 	Client       *http.Client
 }
