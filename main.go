@@ -210,7 +210,7 @@ func showInteractiveHelp(w io.Writer) {
 	fmt.Fprintln(w, "  /history            Show current conversation turn count")
 	fmt.Fprintln(w, "  /model [name]       Show or change the active model")
 	fmt.Fprintln(w, "  /system [prompt]    Show or update the system prompt (/system clear to unset)")
-	fmt.Fprintln(w, "  /save <file>        Save the conversation to a .json or .md file")
+	fmt.Fprintln(w, "  /save <file> [--force]  Save the conversation to a .json or .md file (--force overwrites)")
 	fmt.Fprintln(w, "  exit | quit         Exit interactive mode")
 }
 
@@ -260,7 +260,8 @@ func handleSlashCommand(input string, stdout, stderr io.Writer, params *Params, 
 		if err := saveConversation(arg, params.Model, *history); err != nil {
 			PrintErrorTo(stderr, err.Error())
 		} else {
-			fmt.Fprintf(stdout, "Conversation saved to %s\n", arg)
+			path, _, _ := parseSaveArgs(arg)
+			fmt.Fprintf(stdout, "Conversation saved to %s\n", expandHome(path))
 		}
 	default:
 		PrintErrorTo(stderr, fmt.Sprintf("unknown command %q (type /help for available commands)", cmd))
@@ -389,7 +390,7 @@ func showHelp(w io.Writer) {
 	fmt.Fprintln(w, "  -retries int          Retry transient failures (429/5xx/network) up to N times (default: 0)")
 	fmt.Fprintln(w, "  -config path          JSON config file (default: $TGROK_CONFIG or ~/.config/tgrok/config.json)")
 	fmt.Fprintln(w, "\nInteractive Commands:")
-	fmt.Fprintln(w, "  /help, /clear, /history, /model <name>, /system <prompt>, exit")
+	fmt.Fprintln(w, "  /help, /clear, /history, /model <name>, /system <prompt>, /save <file> [--force], exit")
 	fmt.Fprintln(w, "\nExamples:")
 	fmt.Fprintln(w, `  tgrok "What is the capital of France?"`)
 	fmt.Fprintln(w, `  tgrok -q -json "Summarize CVE-2024-3094"`)

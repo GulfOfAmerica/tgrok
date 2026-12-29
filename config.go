@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,13 +52,17 @@ func loadConfig(path string, explicit bool) (fileConfig, error) {
 		}
 		return cfg, fmt.Errorf("cannot read config %s: %w", path, err)
 	}
-	if len(strings.TrimSpace(string(data))) == 0 {
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	if len(bytes.TrimSpace(data)) == 0 {
 		return cfg, nil
 	}
-	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
 		return fileConfig{}, fmt.Errorf("invalid config %s: %w", path, err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fileConfig{}, fmt.Errorf("invalid config %s: unexpected data after the JSON object", path)
 	}
 	if cfg.MaxHistory != nil && *cfg.MaxHistory < 0 {
 		return fileConfig{}, fmt.Errorf("invalid config %s: max_history must be zero or greater", path)

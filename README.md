@@ -108,7 +108,7 @@ Available slash commands inside interactive mode:
 - `/history` — Show the current turn count and history limit
 - `/model <name>` — Switch the active model mid-session (or show current model)
 - `/system <prompt>` — Set or update the system prompt (`/system clear` to unset)
-- `/save <file>` — Save the conversation to a file (`.json` writes structured JSON, any other extension writes Markdown; file mode `0600`)
+- `/save <file> [--force]` — Save the conversation to a file (`.json` writes structured JSON, any other extension writes Markdown; file mode `0600`). An existing file is not overwritten unless `--force` (or `-f`) is given; paths may be quoted and a leading `~/` is expanded to your home directory
 - `exit` / `quit` — Exit interactive mode
 
 ## Configuration File
@@ -125,7 +125,7 @@ Available slash commands inside interactive mode:
 }
 ```
 
-Unknown keys, invalid values, or a missing file given explicitly with `-config` are reported as errors (exit code 2). A missing default config file is ignored.
+Unknown keys, invalid values, extra data after the JSON object, or a missing file given explicitly with `-config` are reported as errors (exit code 2). A missing default config file is ignored. A UTF-8 byte-order mark at the start of the file is accepted.
 
 ```bash
 tgrok -retries 3 "Summarize this log"

@@ -4,6 +4,21 @@ All notable changes to tgrok are documented here.
 
 ## [Unreleased]
 
+### Added
+- `/save` accepts `--force` (or `-f`) to overwrite an existing file, quoted paths containing spaces, and a leading `~/` expanded to the home directory.
+- `-retries` now also honors `Retry-After` given as an HTTP-date (previously only delay-seconds were recognized), capped at 30s.
+- `--help` and `/help` now list the `/save` command.
+
+### Fixed
+- A config file saved with a UTF-8 byte-order mark (BOM) failed with "invalid character"; the BOM is now ignored.
+- A config file with extra data after the JSON object (for example two objects pasted together) was silently accepted; it is now reported as an error (exit code 2).
+- Overwriting an existing file with `/save --force` now sets the file mode to `0600`, matching newly created saves.
+
+### Behavior changes
+- `/save <file>` no longer overwrites an existing file; it reports that the file exists and leaves it unchanged. Use `/save <file> --force` to overwrite.
+- Config files containing more than one JSON value are now rejected with exit code 2.
+
+
 ## [1.4.0] - 2026-12-28
 
 ### Added

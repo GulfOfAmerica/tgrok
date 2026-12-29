@@ -342,12 +342,23 @@ func isTimeoutError(err error) bool {
 }
 
 // retryDelay returns exponential backoff (250ms, 500ms, 1s, ... capped at 5s),
-// honoring a Retry-After header in seconds when present and at most 30s.
+// honoring a Retry-After header in seconds or as an HTTP-date when present,
+// and at most 30s.
 func retryDelay(attempt int, resp *http.Response) time.Duration {
 	if resp != nil {
 		if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 			if secs, err := strconv.Atoi(ra); err == nil && secs >= 0 {
 				d := time.Duration(secs) * time.Second
+				if d > 30*time.Second {
+					d = 30 * time.Second
+				}
+				return d
+			}
+			if t, err := http.ParseTime(ra); err == nil {
+				d := time.Until(t)
+				if d < 0 {
+					d = 0
+				}
 				if d > 30*time.Second {
 					d = 30 * time.Second
 				}
