@@ -4,6 +4,8 @@ All notable changes to tgrok are documented here.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-28
+
 ### Added
 - `/save` accepts `--force` (or `-f`) to overwrite an existing file, quoted paths containing spaces, and a leading `~/` expanded to the home directory.
 - `-retries` now also honors `Retry-After` given as an HTTP-date (previously only delay-seconds were recognized), capped at 30s.

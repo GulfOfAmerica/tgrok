@@ -15,7 +15,7 @@ import (
 	"github.com/fatih/color"
 )
 
-const version = "1.4.0"
+const version = "1.5.0"
 
 var bold = color.New(color.Bold)
 var blue = color.New(color.FgBlue)
